@@ -1,0 +1,157 @@
+name: Build Nice Launcher APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - name: Create Project
+        run: |
+          mkdir -p app/src/main/java/com/nice/launcher
+          cat << 'EOF' > settings.gradle
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement {
+            repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+            repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "NiceLauncher"
+          include ':app'
+          EOF
+          cat << 'EOF' > build.gradle
+          plugins { id 'com.android.application' version '8.2.2' apply false }
+          EOF
+          cat << 'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2048m
+          android.useAndroidX=true
+          EOF
+          cat << 'EOF' > app/build.gradle
+          plugins { id 'com.android.application' }
+          android {
+            namespace 'com.nice.launcher'
+            compileSdk 34
+            defaultConfig { applicationId "com.nice.launcher"; minSdk 24; targetSdk 34; versionCode 1; versionName "1.0" }
+            compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+          }
+          EOF
+          cat << 'EOF' > app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://android.com">
+            <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+            <application android:label="Nice Launcher" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:stateNotNeeded="true" android:screenOrientation="portrait">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.HOME"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat << 'EOF' > app/src/main/java/com/nice/launcher/MainActivity.java
+          package com.nice.launcher;
+          import android.app.Activity;
+          import android.content.*;
+          import android.content.pm.*;
+          import android.graphics.*;
+          import android.graphics.drawable.Drawable;
+          import android.os.Bundle;
+          import android.view.*;
+          import java.text.SimpleDateFormat;
+          import java.util.*;
+
+          public class MainActivity extends Activity {
+            static class AppItem { String label, pkg; Bitmap icon; }
+            List<AppItem> apps = new ArrayList<>();
+
+            @Override protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER);
+              getWindow().setStatusBarColor(Color.TRANSPARENT);
+              getWindow().setNavigationBarColor(Color.TRANSPARENT);
+              PackageManager pm = getPackageManager();
+              Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+              for (ResolveInfo ri : pm.queryIntentActivities(i, 0)) {
+                if (ri.activityInfo.packageName.equals(getPackageName())) continue;
+                AppItem a = new AppItem();
+                a.label = ri.loadLabel(pm).toString();
+                a.pkg = ri.activityInfo.packageName;
+                Drawable d = ri.loadIcon(pm);
+                Bitmap bmp = Bitmap.createBitmap(110, 110, Bitmap.Config.ARGB_8888);
+                Canvas c = new Canvas(bmp); d.setBounds(0, 0, 110, 110); d.draw(c);
+                a.icon = bmp; apps.add(a);
+              }
+              Collections.sort(apps, (x, y) -> x.label.compareToIgnoreCase(y.label));
+              setContentView(new WheelView(this));
+            }
+
+            class WheelView extends View {
+              Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), tp = new Paint(Paint.ANTI_ALIAS_FLAG), rp = new Paint(Paint.ANTI_ALIAS_FLAG);
+              float angle = 0f, lastY = 0f, downY = 0f; boolean drag = false; int sel = 0;
+              WheelView(Context c) {
+                super(c);
+                tp.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                rp.setStyle(Paint.Style.STROKE); rp.setStrokeWidth(3f); rp.setColor(Color.argb(90, 255, 255, 255));
+              }
+              @Override protected void onDraw(Canvas c) {
+                c.drawColor(Color.argb(185, 10, 12, 18));
+                int w = getWidth(), h = getHeight();
+                float cx = w * 0.88f, cy = h * 0.55f, r = w * 0.62f;
+                c.drawCircle(cx, cy, r, rp);
+                tp.setTextAlign(Paint.Align.LEFT); tp.setColor(Color.WHITE); tp.setTextSize(95f);
+                c.drawText(new SimpleDateFormat("hh:mm", Locale.getDefault()).format(new Date()), 70f, 180f, tp);
+                tp.setTextSize(34f); tp.setColor(Color.argb(180, 255, 255, 255));
+                c.drawText(new SimpleDateFormat("EEEE, d MMM", Locale.getDefault()).format(new Date()) + "  •  NICE LAUNCHER", 75f, 235f, tp);
+                if (apps.isEmpty()) return;
+                float minD = 999f;
+                for (int i = 0; i < apps.size(); i++) {
+                  float deg = (180f + (i * 24f) + angle) % 360f;
+                  if (deg < 0) deg += 360f;
+                  float diff = Math.abs(deg - 180f);
+                  if (diff < minD) { minD = diff; sel = i; }
+                  if (deg >= 115f && deg <= 245f) {
+                    double rad = Math.toRadians(deg);
+                    float x = (float)(cx + r * Math.cos(rad)), y = (float)(cy + r * Math.sin(rad));
+                    float sc = 1f - (diff / 130f);
+                    int al = (int)(255 * Math.max(0.25f, sc));
+                    p.setAlpha(al);
+                    float ih = 55f * (0.75f + 0.35f * sc);
+                    c.drawBitmap(apps.get(i).icon, null, new RectF(x - ih, y - ih, x + ih, y + ih), p);
+                    tp.setTextAlign(Paint.Align.RIGHT); tp.setColor(Color.argb(al, 255, 255, 255)); tp.setTextSize(38f * (0.8f + 0.3f * sc));
+                    c.drawText(apps.get(i).label, x - ih - 28f, y + 12f, tp);
+                  }
+                }
+                tp.setTextAlign(Paint.Align.LEFT); tp.setColor(Color.WHITE); tp.setTextSize(46f);
+                c.drawText("▸ " + apps.get(sel).label, 70f, h - 110f, tp);
+              }
+              @Override public boolean onTouchEvent(MotionEvent e) {
+                if (e.getAction() == MotionEvent.ACTION_DOWN) { downY = lastY = e.getY(); drag = false; return true; }
+                if (e.getAction() == MotionEvent.ACTION_MOVE) {
+                  if (Math.abs(e.getY() - downY) > 15f) drag = true;
+                  angle -= (e.getY() - lastY) * 0.22f; lastY = e.getY(); invalidate(); return true;
+                }
+                if (e.getAction() == MotionEvent.ACTION_UP && !drag && !apps.isEmpty()) {
+                  Intent in = getPackageManager().getLaunchIntentForPackage(apps.get(sel).pkg);
+                  if (in != null) startActivity(in);
+                }
+                return true;
+              }
+            }
+          }
+          EOF
+      - name: Build APK
+        run: |
+          gradle wrapper --gradle-version 8.5
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nice-Launcher-APK
+          path: app/build/outputs/apk/debug/app-debug.apk
